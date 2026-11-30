@@ -525,7 +525,9 @@ internal static class Program
         var main = new Zilch.MainForm(false); // not disposed: its tabs are still loading (see above)
         main.Show();
         Application.DoEvents();
-        Check(main.Width > 1180 || main.Height > 760, $"main window grew with the text ({main.Width}x{main.Height})");
+        var area = Screen.FromControl(main).WorkingArea; // a small screen (CI: 1024x768) caps the window
+        Check(main.Width >= Math.Min(1180 * 1.5, area.Width) && main.Height >= Math.Min(760 * 1.5, area.Height),
+              $"main window grew with the text, up to the screen ({main.Width}x{main.Height}, screen {area.Width}x{area.Height})");
         var tabs = All(main).OfType<TabControl>().First();
         var clipped = new List<string>();
         foreach (TabPage page in tabs.TabPages)
