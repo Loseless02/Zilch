@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Drawing;
+using System.Windows.Forms;
 using Microsoft.Win32;
 using Zilch.Core;
 
@@ -30,6 +32,8 @@ internal static class Program
         Directory.CreateDirectory(sandbox);
         // Zilch's own files (history, wiped counter, settings) go into the sandbox, never your real ones
         Environment.SetEnvironmentVariable("ZILCH_HOME", Path.Combine(sandbox, "home"));
+        // fake a 200% screen for the window tests (read once, before any window code runs)
+        Environment.SetEnvironmentVariable("ZILCH_TEXT_SCALE", "2");
         try
         {
             Check(History.Folder.StartsWith(sandbox), "history, counter and settings go to the test sandbox");
@@ -44,6 +48,7 @@ internal static class Program
             StartupTests();
             PowerShellTests();
             HistoryTests();
+            ScalingTests();
         }
         catch (Exception ex)
         {
@@ -495,6 +500,69 @@ internal static class Program
         finally
         {
             if (existed) File.WriteAllText(History.FilePath, backup); else History.Clear();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    static void ScalingTests()
+    {
+        Section("200% screens / big Windows text: nothing is cut off");
+        var done = new System.Threading.ManualResetEventSlim();
+        var t = new System.Threading.Thread(() =>
+        {
+            try { ScalingChecks(); } finally { done.Set(); }
+            // the tabs keep loading in the background; keep their UI thread alive until the test run ends
+            Application.Run();
+        }) { IsBackground = true };
+        t.SetApartmentState(System.Threading.ApartmentState.STA);
+        t.Start();
+        done.Wait();
+    }
+
+    static void ScalingChecks()
+    {
+        Check(Math.Abs(Zilch.UI.Theme.Text.Size - 2 * SystemFonts.MessageBoxFont.Size) < 0.1f, "text is twice the normal size for this test");
+        var main = new Zilch.MainForm(false); // not disposed: its tabs are still loading (see above)
+        main.Show();
+        Application.DoEvents();
+        Check(main.Width > 1180 || main.Height > 760, $"main window grew with the text ({main.Width}x{main.Height})");
+        var tabs = All(main).OfType<TabControl>().First();
+        var clipped = new List<string>();
+        foreach (TabPage page in tabs.TabPages)
+        {
+            tabs.SelectedTab = page;
+            Application.DoEvents();
+            clipped.AddRange(Clipped(main).Select(c => page.Text + ": " + c));
+        }
+        clipped = clipped.Distinct().ToList();
+        Check(clipped.Count == 0, "no button or label in the main window is cut off" + (clipped.Count > 0 ? ": " + string.Join(", ", clipped) : ""));
+        var list = All(main).OfType<Zilch.UI.FastListView>().First();
+        Check(list.Columns[0].Width > 360, $"list columns widened too (Name = {list.Columns[0].Width})");
+        main.Hide();
+
+        using (var busy = new Zilch.UI.BusyForm("Scanning drive C"))
+        {
+            busy.Show();
+            Application.DoEvents();
+            var bad = Clipped(busy).ToList();
+            Check(bad.Count == 0, "the busy window fits its text" + (bad.Count > 0 ? ": " + string.Join(", ", bad) : ""));
+        }
+    }
+
+    static IEnumerable<Control> All(Control c) => c.Controls.Cast<Control>().SelectMany(x => new[] { x }.Concat(All(x)));
+
+    /// <summary>Visible fixed-size buttons and labels whose text needs more room than they have.</summary>
+    static IEnumerable<string> Clipped(Control root)
+    {
+        foreach (var c in All(root))
+        {
+            if (!c.Visible || c.AutoSize || string.IsNullOrEmpty(c.Text) || c.Width == 0) continue;
+            if (c is ButtonBase || (c is Label l && !l.AutoEllipsis))
+            {
+                var need = c.GetPreferredSize(Size.Empty);
+                if (c is CheckBox || c is RadioButton && ((RadioButton)c).Appearance != Appearance.Button) need = c.GetPreferredSize(new Size(c.Width, 0));
+                if (need.Width > c.Width + 2 || need.Height > c.Height + 2) yield return $"'{c.Text}' {c.Width}x{c.Height} needs {need.Width}x{need.Height}";
+            }
         }
     }
 

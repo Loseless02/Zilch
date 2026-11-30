@@ -21,7 +21,7 @@ namespace Zilch.UI
             Size = new Size(980, 560);
             MinimizeBox = false;
             ShowInTaskbar = false;
-            Font = SystemFonts.MessageBoxFont;
+            Theme.ScaleWithText(this);
             Padding = new Padding(10);
 
             var head = new Label { Text = intro, Dock = DockStyle.Top, Height = 44 };

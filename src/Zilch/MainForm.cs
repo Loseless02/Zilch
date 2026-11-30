@@ -31,8 +31,7 @@ namespace Zilch
         public MainForm(bool wantSudo)
         {
             Text = "Zilch" + (Elevation.IsAdmin ? "  (admin)" : "");
-            Font = SystemFonts.MessageBoxFont;
-            AutoScaleMode = AutoScaleMode.Dpi;
+            Theme.ScaleWithText(this);
             Size = new Size(1180, 760);
             MinimumSize = new Size(900, 560);
             StartPosition = FormStartPosition.CenterScreen;

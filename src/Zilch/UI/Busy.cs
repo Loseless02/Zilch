@@ -24,8 +24,7 @@ namespace Zilch.UI
         public BusyForm(string title)
         {
             Text = "Zilch";
-            Font = SystemFonts.MessageBoxFont;
-            AutoScaleMode = AutoScaleMode.Dpi;
+            Theme.ScaleWithText(this);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             ControlBox = false; MinimizeBox = false; MaximizeBox = false; ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;

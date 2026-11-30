@@ -20,7 +20,46 @@ namespace Zilch.UI
         public static readonly Color Good = Color.FromArgb(16, 124, 16);
         public static readonly Color Purple = Color.FromArgb(128, 57, 196);
         public static readonly Color Slate = Color.FromArgb(84, 96, 110);
-        public static readonly Font Bold = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold);
+        /// <summary>Windows' UI font. ZILCH_TEXT_SCALE multiplies it; the self-tests use that to fake a 200% screen.</summary>
+        public static readonly Font Text = TextFont();
+        public static readonly Font Bold = new Font(Text, FontStyle.Bold);
+
+        static Font TextFont()
+        {
+            var f = SystemFonts.MessageBoxFont;
+            float k;
+            var s = Environment.GetEnvironmentVariable("ZILCH_TEXT_SCALE");
+            return !string.IsNullOrEmpty(s) && float.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out k) && k > 0
+                ? new Font(f.FontFamily, f.Size * k, f.Style) : f;
+        }
+
+        /// <summary>
+        /// Every window's pixel sizes are written for Segoe UI 9 at 100% (7x15 per character). WinForms then scales them to the
+        /// real font, so 150-200% display scaling and Windows' "Text size" setting grow the buttons along with their text.
+        /// </summary>
+        public static void ScaleWithText(Form f)
+        {
+            // Same order as designer code: with layout running, setting AutoScaleMode/Dimensions scales right away
+            // (an empty window) and forgets the 7x15. Suspended, everything added in the constructor is scaled.
+            f.SuspendLayout();
+            f.Font = Text;
+            f.AutoScaleMode = AutoScaleMode.Font;
+            f.AutoScaleDimensions = new SizeF(7F, 15F);
+            f.Load += (s, e) =>
+            {
+                f.ResumeLayout(true);
+                var area = Screen.FromControl(f).WorkingArea;
+                if (f.Width > area.Width || f.Height > area.Height)
+                    f.Size = new Size(Math.Min(f.Width, area.Width), Math.Min(f.Height, area.Height));
+                // it was centred at its unscaled size; centre it again
+                var parent = Form.ActiveForm;
+                var around = f.StartPosition == FormStartPosition.CenterParent && parent != null && parent != f ? parent.Bounds
+                           : f.StartPosition == FormStartPosition.CenterScreen ? area : Rectangle.Empty;
+                if (around.IsEmpty) return;
+                int x = around.X + (around.Width - f.Width) / 2, y = around.Y + (around.Height - f.Height) / 2;
+                f.Location = new Point(Math.Max(area.X, Math.Min(x, area.Right - f.Width)), Math.Max(area.Y, Math.Min(y, area.Bottom - f.Height)));
+            };
+        }
 
         public static readonly Color[] CatColors =
         {
@@ -73,6 +112,18 @@ namespace Zilch.UI
                 bool desc = cur != null && cur.Column == e.Column ? !cur.Desc : NumericColumns.Contains(e.Column);
                 ListViewItemSorter = new Sorter { Column = e.Column, Desc = desc, Numeric = NumericColumns.Contains(e.Column) };
             };
+        }
+
+        /// <summary>Column widths are not controls, so the window's auto-scaling skips them; scale them here.</summary>
+        protected override void ScaleControl(SizeF factor, BoundsSpecified specified)
+        {
+            base.ScaleControl(factor, specified);
+            if (factor.Width == 1f) return;
+            foreach (ColumnHeader c in Columns)
+            {
+                c.Width = (int)Math.Round(c.Width * factor.Width);
+                if (c.Tag is int w) c.Tag = (int)Math.Round(w * factor.Width); // width of a hidden column, kept for when it is shown again
+            }
         }
 
         /// <summary>Columns sorted by the long stored in SubItem.Tag (sizes).</summary>
@@ -144,10 +195,11 @@ namespace Zilch.UI
             using (var f = new Form
             {
                 Text = title, StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
-                MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false, AutoScaleMode = AutoScaleMode.Dpi,
-                ClientSize = new Size(560, 360), Font = SystemFonts.MessageBoxFont,
+                MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false,
+                ClientSize = new Size(560, 360),
             })
             {
+                Theme.ScaleWithText(f);
                 var lbl = new TextBox
                 {
                     Text = text.Replace("\n", "\r\n"), Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,

@@ -26,8 +26,7 @@ namespace Zilch.UI
         TrackDialog(Explanation e, Action showInZilch)
         {
             Text = "Track: " + e.Title;
-            Font = SystemFonts.MessageBoxFont;
-            AutoScaleMode = AutoScaleMode.Dpi;
+            Theme.ScaleWithText(this);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MinimizeBox = MaximizeBox = false; ShowInTaskbar = false;

@@ -20,9 +20,9 @@ namespace Zilch.UI
     {
         readonly Button _back = new Button { Text = "← Whole disk", Width = 110, Height = 28, Margin = new Padding(0, 2, 10, 0) };
         readonly Panel _swatch = new Panel { Width = 18, Height = 18, Margin = new Padding(0, 7, 6, 0) };
-        readonly Label _title = new Label { AutoSize = true, UseMnemonic = false, Font = new Font(SystemFonts.MessageBoxFont.FontFamily, SystemFonts.MessageBoxFont.Size * 1.3f, FontStyle.Bold), Padding = new Padding(0, 3, 0, 0) };
+        readonly Label _title = new Label { AutoSize = true, UseMnemonic = false, Font = new Font(Theme.Text.FontFamily, Theme.Text.Size * 1.3f, FontStyle.Bold), Padding = new Padding(0, 3, 0, 0) };
         readonly Label _info = new Label { AutoSize = true, UseMnemonic = false, ForeColor = Theme.Muted, Padding = new Padding(8, 8, 0, 0) };
-        readonly TextBox _search = new TextBox { Dock = DockStyle.Fill, Font = new Font(SystemFonts.MessageBoxFont.FontFamily, SystemFonts.MessageBoxFont.Size * 1.5f), Margin = new Padding(0, 2, 8, 2) };
+        readonly TextBox _search = new TextBox { Dock = DockStyle.Fill, Font = new Font(Theme.Text.FontFamily, Theme.Text.Size * 1.5f), Margin = new Padding(0, 2, 8, 2) };
         readonly CheckBox _relatives = new CheckBox { Text = "Show relatives (similar names, typos)", AutoSize = true, Margin = new Padding(0, 9, 8, 0) };
         readonly Button _refresh = new Button { Text = "Refresh (F5)", Width = 100, Height = 30, Margin = new Padding(0, 4, 0, 0) };
         readonly FastListView _list = new FastListView { Dock = DockStyle.Fill, OwnerDraw = true };
