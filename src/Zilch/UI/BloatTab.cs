@@ -18,6 +18,8 @@ namespace Zilch.UI
         readonly Button _onedrive = new Button { Text = "Remove OneDrive", Width = 180 };
         readonly CheckBox _block = new CheckBox { Text = "Stop Windows reinstalling bloat, ads and Copilot", Checked = true, AutoSize = true, Padding = new Padding(0, 4, 0, 0) };
         readonly Button _restore = new Button { Text = "Create restore point", Width = 150 };
+        readonly Button _gameBar = new Button { Text = "Stop the Game Bar popup", Width = 180 };
+        readonly FlowLayoutPanel _gameBarRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Fill };
         readonly FastListView _list = new FastListView { Dock = DockStyle.Fill, CheckBoxes = true, ShowItemToolTips = true };
         readonly Button _load = new Button { Text = "Load apps", Width = 100 };
         readonly Button _track = new Button { Text = "Track (what is this?)", Width = 150 };
@@ -37,6 +39,12 @@ namespace Zilch.UI
             top.Controls.Add(Row(new Label { Width = 180 }, _webview));
             top.Controls.Add(Row(_onedrive, _odState));
             top.Controls.Add(Row(_restore, _block));
+            _gameBarRow.Controls.AddRange(new Control[] { _gameBar, new Label
+            {
+                Text = "Game Bar is removed, but Windows still tries to open it when a game starts (\"You'll need a new app to open this ms-gamingoverlay link\").",
+                AutoSize = true, ForeColor = Theme.Warn, Padding = new Padding(0, 6, 0, 0),
+            } });
+            top.Controls.Add(_gameBarRow);
             top.Controls.Add(new Label
             {
                 Text = "Preinstalled apps below. Checked = known bloat. Removed for every user, and Windows is told not to bring them back on updates.",
@@ -67,6 +75,13 @@ namespace Zilch.UI
                 _status.Text = ok ? "Restore point created." : "Could not create a restore point (System Protection off?).";
                 History.Add("Restore point", ok ? "created" : "failed");
             };
+            _gameBar.Click += (s, e) =>
+            {
+                Debloat.QuietGameBar();
+                History.Add("Game Bar popup", "game capture off, ms-gamingoverlay and ms-gamebar links go nowhere");
+                RefreshState();
+                _status.Text = Debloat.GameBarPopupLikely ? "Could not change the Game Bar settings." : "Done. Games no longer ask for Game Bar.   ";
+            };
             _load.Click += (s, e) => LoadApps();
             _remove.Click += (s, e) => RemoveApps();
             _track.Click += (s, e) => Track();
@@ -91,6 +106,7 @@ namespace Zilch.UI
             var od = Debloat.OneDriveUninstaller();
             _odState.Text = od != null ? "OneDrive is installed. Your OneDrive files folder is kept." : "OneDrive is not installed.";
             _odState.ForeColor = od != null ? SystemColors.ControlText : Theme.Muted;
+            _gameBarRow.Visible = Debloat.GameBarPopupLikely;
         }
 
         async void LoadApps()
@@ -169,12 +185,15 @@ namespace Zilch.UI
                     okc += o; fl.AddRange(f);
                 }
                 if (block) { bf.Report("Telling Windows not to bring them back…"); Debloat.BlockReinstall(); }
+                // without Game Bar, games starting would ask for an app to open ms-gamingoverlay:
+                if (sel.Any(Debloat.IsGameBar) && !Debloat.GameBarInstalled) Debloat.QuietGameBar();
                 return Tuple.Create(okc, fl);
             });
             if (res == null) { LoadApps(); return; }
             int ok = res.Item1; var failed = res.Item2;
             History.Add("Removed Windows apps", $"{ok} removed, {failed.Count} failed" + (block ? ", reinstall blocked" : ""),
                 sel.Select(a => "- " + a.Name).Concat(failed.Select(f => "! failed: " + f)));
+            RefreshState();
             MessageBox.Show(this, $"Removed {ok} app(s)." + (failed.Count > 0 ? "\n\nCould not remove:\n" + string.Join("\n", failed) +
                 (force ? "" : "\n\nSudo mode can force system apps out.") : ""), "Zilch");
             LoadApps();

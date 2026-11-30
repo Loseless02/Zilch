@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using Microsoft.Win32;
 
 namespace Zilch.Core
 {
@@ -219,6 +220,76 @@ if (Get-AppxPackage -Name {n}) {{ 'STILL' }} else {{ 'GONE' }}
                 Deleter.SetDword(cc, "DisableCloudOptimizedContent", 1);
                 Deleter.SetDword(@"HKLM64\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot", "TurnOffWindowsCopilot", 1);
                 Deleter.SetDword(@"HKLM64\SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 0); // widgets
+            }
+        }
+
+        // ---------------- Game Bar leftovers ----------------
+
+        const string GameBarPackage = "Microsoft.XboxGamingOverlay";
+        static readonly string[] GameBarLinks = { "ms-gamingoverlay", "ms-gamebar" };
+        static string NoOpHandler => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "systray.exe");
+
+        public static bool IsGameBar(AppxApp a) => a.Name.Equals(GameBarPackage, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Game Bar installed for this account (Windows keeps one repository key per installed package).</summary>
+        public static bool GameBarInstalled
+        {
+            get
+            {
+                try
+                {
+                    using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"))
+                        return k != null && k.GetSubKeyNames().Any(n => n.StartsWith(GameBarPackage + "_", StringComparison.OrdinalIgnoreCase));
+                }
+                catch { return true; } // can't tell: don't offer a fix
+            }
+        }
+
+        /// <summary>
+        /// Game Bar is gone, but Windows still has game capture on and opens ms-gamingoverlay: when a game starts,
+        /// which shows "You'll need a new app to open this ms-gamingoverlay link".
+        /// </summary>
+        public static bool GameBarPopupLikely
+        {
+            get
+            {
+                if (GameBarInstalled) return false;
+                try
+                {
+                    using (var k = Registry.CurrentUser.OpenSubKey(@"System\GameConfigStore"))
+                        if (k?.GetValue("GameDVR_Enabled") is int on && on != 0) return true;
+                    foreach (var link in GameBarLinks)
+                        using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + link))
+                        using (var cmd = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + link + @"\shell\open\command"))
+                            if (k != null && cmd == null) return true;
+                }
+                catch { }
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Stops the popup: turns off game capture (it needs Game Bar anyway) and gives the Game Bar links a handler
+        /// that does nothing (systray.exe), for this account. Only call it while Game Bar is not installed.
+        /// </summary>
+        public static void QuietGameBar()
+        {
+            Deleter.SetDword(@"HKCU\System\GameConfigStore", "GameDVR_Enabled", 0);
+            Deleter.SetDword(@"HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled", 0);
+            Deleter.SetDword(@"HKCU\Software\Microsoft\GameBar", "UseNexusForGameBarEnabled", 0); // Xbox button on a controller
+            foreach (var link in GameBarLinks)
+            {
+                try
+                {
+                    using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + link))
+                    {
+                        k.SetValue("", "URL:" + link);
+                        k.SetValue("URL Protocol", "");
+                        k.SetValue("NoOpenWith", "");
+                        using (var cmd = k.CreateSubKey(@"shell\open\command")) cmd.SetValue("", "\"" + NoOpHandler + "\"");
+                    }
+                }
+                catch { }
             }
         }
 
