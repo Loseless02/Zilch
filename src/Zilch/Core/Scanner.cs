@@ -23,6 +23,11 @@ namespace Zilch.Core
 
         public const long HiddenBit = 1L << 62;
 
+        public long Newest;          // newest file inside, recursive: written or copied here (FILETIME)
+        public bool HasProgram;      // an .exe or .dll directly inside
+        public bool HasDll;
+        public bool IsProject;       // a source project's root folder (.git, package.json, .sln...)
+
         public string FullPath
         {
             get
@@ -41,6 +46,7 @@ namespace Zilch.Core
         public string Path;
         public long Size;
         public uint Attributes;
+        public long Newest;   // written or copied here, whichever is later (FILETIME); only set by ListFiles
         public bool Hidden => (Attributes & (Native.FILE_ATTRIBUTE_HIDDEN | Native.FILE_ATTRIBUTE_SYSTEM)) != 0;
     }
 
@@ -58,6 +64,7 @@ namespace Zilch.Core
 
         readonly CancellationToken _ct;
         readonly int _topN;
+        public bool KeepNames = true; // file names are only needed for searching
         bool _serial;               // no parallel fan-out (small one-folder measurements)
         const int MaxDepth = 400;   // deeper trees are only built by mistake or on purpose; don't blow the stack
         readonly List<FileEntry> _top = new List<FileEntry>();
@@ -165,6 +172,7 @@ namespace Zilch.Core
             bool split = !Categories.Absorbs(node.Cat);
             long[] catBytes = null;
             List<string> names = null; List<long> sizes = null;
+            long newest = 0;
             try
             {
                 do
@@ -176,15 +184,19 @@ namespace Zilch.Core
                         // Junctions/symlinks point at data counted elsewhere (or loop forever): skip.
                         if ((fd.dwFileAttributes & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0) continue;
                         node.Children.Add(new DirNode { Name = name, Parent = node, Attributes = fd.dwFileAttributes });
+                        if (name.Equals(".git", StringComparison.OrdinalIgnoreCase)) node.IsProject = true;
                     }
                     else
                     {
                         long size = ((long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
                         ownSize += size;
                         ownFiles++;
+                        long t = Math.Max(fd.ftLastWriteTime, fd.ftCreationTime);
+                        if (t > newest && t < _tomorrow) newest = t;
+                        Mark(node, name);
                         if (split) (catBytes ?? (catBytes = new long[Categories.N]))[(int)Categories.ForFile(name, node.Cat)] += size;
                         if (size > Volatile.Read(ref _topMin)) OfferTop(path + "\\" + name, size, fd.dwFileAttributes);
-                        if (!_serial)
+                        if (!_serial && KeepNames)
                         {
                             (names ?? (names = new List<string>())).Add(name);
                             (sizes ?? (sizes = new List<long>())).Add(size | ((fd.dwFileAttributes & (Native.FILE_ATTRIBUTE_HIDDEN | Native.FILE_ATTRIBUTE_SYSTEM)) != 0 ? DirNode.HiddenBit : 0));
@@ -220,9 +232,26 @@ namespace Zilch.Core
 
             long total = ownSize, files = ownFiles;
             foreach (var c in node.Children) { total += c.Size; files += c.FileCount; }
+            foreach (var c in node.Children) if (c.Newest > newest) newest = c.Newest;
+            node.Newest = newest;
             node.OwnFilesSize = ownSize;
             node.Size = total;
             node.FileCount = files;
+        }
+
+        readonly long _tomorrow = DateTime.Now.AddDays(1).ToFileTime(); // wrong dates in the future don't count
+
+        static readonly HashSet<string> ProjectFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "package.json", "Cargo.toml", "pyproject.toml", "project.godot", "pom.xml", "build.gradle", "CMakeLists.txt" };
+
+        static void Mark(DirNode node, string name)
+        {
+            int dot = name.LastIndexOf('.');
+            if (dot < 0) return;
+            bool Is(string ext) => string.Compare(name, dot, ext, 0, int.MaxValue, StringComparison.OrdinalIgnoreCase) == 0;
+            if (Is(".dll")) node.HasProgram = node.HasDll = true;
+            else if (Is(".exe")) node.HasProgram = true;
+            else if (Is(".sln") || Is(".csproj") || Is(".uproject") || ProjectFiles.Contains(name)) node.IsProject = true;
         }
 
         void OfferTop(string path, long size, uint attr)
@@ -268,6 +297,7 @@ namespace Zilch.Core
                         Path = folder.TrimEnd('\\') + "\\" + fd.cFileName,
                         Size = ((long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow,
                         Attributes = fd.dwFileAttributes,
+                        Newest = Math.Max(fd.ftLastWriteTime, fd.ftCreationTime),
                     });
                 } while (Native.FindNextFileW(h, out fd));
             }

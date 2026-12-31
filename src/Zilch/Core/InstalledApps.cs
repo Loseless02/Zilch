@@ -121,6 +121,9 @@ namespace Zilch.Core
             return m.Success ? m.Groups[1].Value : cmd.Split(' ')[0];
         }
 
+        /// <summary>Steam uninstalls its own games; the "Steam App 123" entries only start Steam.</summary>
+        public static string SteamUninstallLink(string appId) => "steam://uninstall/" + Regex.Match(appId, @"\d+").Value;
+
         public enum UninstallMode { Normal, Quiet }
 
         /// <summary>Runs the program's own uninstaller and waits. Returns exit code, or null if there was nothing to run.</summary>

@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Windows.Forms;
 using Zilch.Core;
 
@@ -48,6 +49,16 @@ namespace Zilch.UI
                 table.Controls.Add(new Label { Text = kv.Key, AutoSize = true, Font = Theme.Bold, UseMnemonic = false, Margin = new Padding(0, 3, 12, 3) });
                 table.Controls.Add(new Label { Text = kv.Value, AutoSize = true, UseMnemonic = false, MaximumSize = new Size(600, 0), Margin = new Padding(0, 3, 0, 3) });
             }
+            if (e.Reasons.Count > 0)
+            {
+                foreach (var side in new[] { true, false })
+                {
+                    var why = e.Reasons.Where(r => r.Key == side).Select(r => (side ? "+  " : "\u2212  ") + r.Value).Distinct().ToList();
+                    if (why.Count == 0) continue;
+                    table.Controls.Add(new Label { Text = side ? "Reasons to remove" : "Reasons to keep", AutoSize = true, Font = Theme.Bold, ForeColor = side ? RemoveColor : KeepColor, Margin = new Padding(0, 10, 12, 3) });
+                    table.Controls.Add(new Label { Text = string.Join("\n", why), AutoSize = true, UseMnemonic = false, MaximumSize = new Size(600, 0), ForeColor = side ? RemoveColor : KeepColor, Margin = new Padding(0, 10, 0, 3) });
+                }
+            }
             var color = ColorOf(e.Verdict);
             var verdict = new Label
             {
@@ -66,6 +77,12 @@ namespace Zilch.UI
                 var exp = new Button { Text = "Show in Explorer", Width = 130 };
                 exp.Click += (s, a) => Dialogs.ShowInExplorer(e.Path);
                 buttons.Controls.Add(exp);
+                var keep = new Button { Width = 210 };
+                var key = e.KeepKey ?? e.Path;
+                void KeepText() => keep.Text = Kept.Covers(key) ? "Suggest it again" : "Important: don't suggest again";
+                KeepText();
+                keep.Click += (s, a) => { if (Kept.Covers(key)) Kept.Unmark(new[] { key }); else Kept.Mark(new[] { key }); KeepText(); };
+                buttons.Controls.Add(keep);
                 if (showInZilch != null)
                 {
                     var z = new Button { Text = "Show in Zilch", Width = 110 };

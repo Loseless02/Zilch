@@ -85,6 +85,7 @@ namespace Zilch.UI
             _list.Columns.Add("Files", 80, HorizontalAlignment.Right);
             _list.Columns.Add("Kind", 130);
             _list.Columns.Add("Note", 300);
+            AddVerdictColumn(_list);
             _list.NumericColumns.UnionWith(new[] { 1, 2, 3 });
             _list.DrawColumnHeader += (s, e) => e.DrawDefault = true;
             _list.DrawItem += (s, e) => { };
@@ -101,6 +102,7 @@ namespace Zilch.UI
             menu.Items.Add("Open", null, (s, e) => OpenSelected());
             menu.Items.Add("Show in Explorer", null, (s, e) => Explore());
             menu.Items.Add("Track (what is this? can I remove it?)", null, (s, e) => TrackSelected());
+            menu.Items.Add("Important: never suggest removing it (or undo)", null, (s, e) => SpaceTab.ToggleKept(Selected()));
             menu.Items.Add("Copy path", null, (s, e) => { var r = Selected().FirstOrDefault(); if (r != null) try { Clipboard.SetText(r.Path); } catch { } });
             menu.Items.Add("Select all", null, (s, e) => _list.SelectAll());
             menu.Items.Add(new ToolStripSeparator());
@@ -149,6 +151,7 @@ namespace Zilch.UI
 
             AppState.Changed += () => { if (IsHandleCreated) BeginInvoke((Action)Fill); };
             Prefs.Changed += ApplyPrefs;
+            Kept.Changed += () => { if (IsHandleCreated) BeginInvoke((Action)Fill); };
             // anything another tab deletes (Junk clean, uninstall...) makes this scan out of date
             History.Added += h =>
             {
@@ -279,7 +282,9 @@ namespace Zilch.UI
             long[] totals = null;
             try
             {
+                var warm = Task.Run(() => Explain.WarmUp());
                 node = await Task.Run(() => sc.Scan(root));
+                await warm;
                 totals = await Task.Run(() => Categories.Totals(node));
             }
             catch (Exception ex) { Crash.Log(ex, "Scan"); MessageBox.Show(this, ex.Message, "Scan failed"); node = null; }
@@ -337,8 +342,10 @@ namespace Zilch.UI
             ShowTotals("refreshed");
         }
 
-        void ShowTotals(string why) =>
-            _summary.Text = $"{Fmt.Size(_root.Size)} in {_root.FileCount:N0} files ({why}, {DateTime.Now:HH:mm:ss}).";
+        void ShowTotals(string why)
+        {
+            if (_root != null) _summary.Text = $"{Fmt.Size(_root.Size)} in {_root.FileCount:N0} files ({why}, {DateTime.Now:HH:mm:ss}).";
+        }
 
         void LoadDrivesKeepSelection()
         {
@@ -461,6 +468,8 @@ namespace Zilch.UI
             if (r.Risk == Risk.Protected) notes.Add(AppState.IsSudo ? "SYSTEM: deleting may break Windows" : "locked: system (Sudo only)");
             else if (r.Risk == Risk.Caution) notes.Add(AppState.IsAdvancedOrMore ? "shared / whole app" : "locked: Advanced only");
             it.SubItems.Add(string.Join(", ", notes));
+            var d = Explain.Decide(r.Path, r.IsDir, r.Node != null ? Explain.CatOf(r.Node) : r.Cat, r.Risk, r.Node?.Newest ?? 0);
+            it.SubItems.Add(new ListViewItem.ListViewSubItem(it, (d.V == Verdict.Remove ? "Yes: " : d.V == Verdict.Keep ? "No: " : "Your call: ") + d.Short) { Tag = d.V });
 
             if (!Prefs.ColorRisk) { if (hidden) it.ForeColor = Theme.Muted; return it; }
             if (r.Risk == Risk.Protected) it.ForeColor = AppState.IsSudo ? Theme.Danger : Theme.Muted;
@@ -522,6 +531,14 @@ namespace Zilch.UI
                 e.Graphics.Clip = clip;
                 return;
             }
+            if (e.SubItem.Tag is Verdict v)
+            {
+                e.DrawBackground();
+                if (e.Item.Selected) e.Graphics.FillRectangle(SystemBrushes.Highlight, e.Bounds);
+                TextRenderer.DrawText(e.Graphics, e.SubItem.Text, list.Font, new Rectangle(e.Bounds.X + 3, e.Bounds.Y, e.Bounds.Width - 6, e.Bounds.Height), e.Item.Selected ? SystemColors.HighlightText : TrackDialog.ColorOf(v),
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                return;
+            }
             if (e.ColumnIndex != 2 || !(e.SubItem.Tag is long permille)) { e.DrawDefault = true; return; }
             e.DrawBackground();
             if (e.Item.Selected) e.Graphics.FillRectangle(SystemBrushes.Highlight, e.Bounds);
@@ -579,7 +596,9 @@ namespace Zilch.UI
             }
             bool anyProtected = rows.Any(r => r.Risk == Risk.Protected);
             var verb = emptyOnly ? (AppState.UseRecycleBin ? "Empty into the Recycle Bin" : "Empty (folders stay, everything inside is deleted)") : null;
-            if (!Dialogs.ConfirmDelete(this, rows.Select(r => r.Path).ToList(), rows.Sum(r => r.Size), anyProtected, verb)) return false;
+            int kept = rows.Count(r => Kept.Covers(r.Path) || Kept.Inside(r.Path));
+            if (!Dialogs.ConfirmDelete(this, rows.Select(r => r.Path).ToList(), rows.Sum(r => r.Size), anyProtected, verb,
+                    kept > 0 ? $"CAREFUL: you marked {kept} of these (or something inside) as important." : null)) return false;
 
             bool recycle = AppState.UseRecycleBin, force = AppState.IsSudo;
             var res = Busy.Run(this, emptyOnly ? "Freeing up folders…" : "Removing…", f =>
@@ -666,10 +685,21 @@ namespace Zilch.UI
             Fill();
         }
 
-        /// <summary>Show/hide the Share, Files, Kind and Note columns (Settings → Details).</summary>
+        /// <summary>"Remove it?" sits right after the size, where you look when deciding.</summary>
+        internal static void AddVerdictColumn(ListView l) => l.Columns.Add("Remove it?", 290).DisplayIndex = 2;
+
+        /// <summary>Mark things as important, or take the mark off again.</summary>
+        internal static void ToggleKept(IEnumerable<SpaceItem> items)
+        {
+            var paths = items.Select(i => i.Path).ToList();
+            if (paths.Count == 0) return;
+            if (paths.All(Kept.Covers)) Kept.Unmark(paths); else Kept.Mark(paths);
+        }
+
+        /// <summary>Show/hide the columns after Size (Settings → Details).</summary>
         internal static void ApplyColumns(ListView l)
         {
-            bool[] on = { true, true, Prefs.ColShare, Prefs.ColFiles, Prefs.ColKind, Prefs.ColNote };
+            bool[] on = { true, true, Prefs.ColShare, Prefs.ColFiles, Prefs.ColKind, Prefs.ColNote, Prefs.ColVerdict };
             for (int i = 2; i < l.Columns.Count && i < on.Length; i++)
             {
                 var c = l.Columns[i];
@@ -691,13 +721,7 @@ namespace Zilch.UI
         /// <summary>"What is this, can I remove it?" for a file or folder.</summary>
         internal static void TrackItem(IWin32Window owner, SpaceItem r)
         {
-            var cat = r.Cat;
-            if (r.Node != null)
-            {
-                // judge a folder by what's inside only when it's almost all one kind
-                var (dom, share) = Categories.Dominant(r.Node);
-                cat = share >= 0.9 ? dom : r.Node.Cat;
-            }
+            var cat = r.Node != null ? Explain.CatOf(r.Node) : r.Cat;
             TrackDialog.Open(owner, System.IO.Path.GetFileName(r.Path.TrimEnd('\\')),
                 () => Explain.ForPath(r.Path, r.IsDir, cat, r.Size), () => Nav.OpenPath(r.Path));
         }

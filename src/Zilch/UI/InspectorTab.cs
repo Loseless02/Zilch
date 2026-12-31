@@ -66,6 +66,7 @@ namespace Zilch.UI
             _list.Columns.Add("Files", 80, HorizontalAlignment.Right);
             _list.Columns.Add("Kind", 130);
             _list.Columns.Add("Note", 240);
+            SpaceTab.AddVerdictColumn(_list);
             _list.NumericColumns.UnionWith(new[] { 1, 2, 3 });
             _list.DrawColumnHeader += (s, e) => e.DrawDefault = true;
             _list.DrawItem += (s, e) => { };
@@ -77,6 +78,7 @@ namespace Zilch.UI
             menu.Items.Add("Open in Zilch", null, (s, e) => OpenInZilch());
             menu.Items.Add("Show in Explorer", null, (s, e) => Explore());
             menu.Items.Add("Track (what is this? can I remove it?)", null, (s, e) => Track());
+            menu.Items.Add("Important: never suggest removing it (or undo)", null, (s, e) => SpaceTab.ToggleKept(Sel()));
             menu.Items.Add("Copy path", null, (s, e) => { var r = Sel().FirstOrDefault(); if (r != null) try { Clipboard.SetText(r.Path); } catch { } });
             menu.Items.Add("Select all", null, (s, e) => _list.SelectAll());
             menu.Items.Add(new ToolStripSeparator());
@@ -105,6 +107,7 @@ namespace Zilch.UI
             _track.Click += (s, e) => Track();
             _refresh.Click += (s, e) => RefreshNow();
             Prefs.Changed += () => { SpaceTab.ApplyColumns(_list); Fill(); };
+            Kept.Changed += () => { if (IsHandleCreated) BeginInvoke((Action)Fill); };
             SpaceTab.ApplyColumns(_list);
             AppState.Changed += () => { if (IsHandleCreated) BeginInvoke((Action)Fill); };
             VisibleChanged += (s, e) => { if (Visible && _title.Text == "Inspector" && _space.Root != null) ShowWholeDisk(); };

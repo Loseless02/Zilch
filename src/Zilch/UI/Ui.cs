@@ -175,11 +175,12 @@ namespace Zilch.UI
         /// <summary>
         /// Asks before deleting. If anything is Protected (Sudo only) the user must type DELETE.
         /// </summary>
-        public static bool ConfirmDelete(IWin32Window owner, IList<string> paths, long totalBytes, bool anyProtected, string verb = null)
+        public static bool ConfirmDelete(IWin32Window owner, IList<string> paths, long totalBytes, bool anyProtected, string verb = null, string warning = null)
         {
             verb = verb ?? (AppState.UseRecycleBin ? "Move to Recycle Bin" : "Permanently delete");
             var preview = string.Join("\n", paths.Take(15)) + (paths.Count > 15 ? $"\n…and {paths.Count - 15} more" : "");
             var msg = $"{verb} {paths.Count} item(s)" + (totalBytes > 0 ? $" ({Fmt.Size(totalBytes)})" : "") + "?\n\n" + preview;
+            if (warning != null) msg += "\n\n" + warning;
             if (!AppState.UseRecycleBin) msg += "\n\nThis cannot be undone.";
             if (!anyProtected)
                 return MessageBox.Show(owner, msg, "Zilch", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK;

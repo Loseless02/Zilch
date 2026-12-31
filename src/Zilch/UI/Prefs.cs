@@ -35,7 +35,7 @@ namespace Zilch.UI
         public static bool BoldFolders = true;
 
         // details (columns in Space and Inspector)
-        public static bool ColShare = true, ColFiles = true, ColKind = true, ColNote = true;
+        public static bool ColShare = true, ColFiles = true, ColKind = true, ColNote = true, ColVerdict = true;
 
         // filters (Space and Inspector lists)
         public static ShowKind Show = ShowKind.All;
@@ -52,7 +52,7 @@ namespace Zilch.UI
             BarVisible = true; BarHeight = BarSize.Medium; BarPosition = BarPlace.Top; BarLegend = true; BarLegendSizes = true;
             BarPercent = false; BarFree = true; BarHidden = true;
             ColorChips = true; ColorShareBars = true; ColorRisk = true; BoldFolders = true;
-            ColShare = ColFiles = ColKind = ColNote = true;
+            ColShare = ColFiles = ColKind = ColNote = ColVerdict = true;
             Show = ShowKind.All; MinBytes = 0;
             DefaultCat.CopyTo(Theme.CatColors, 0);
             Apply();
@@ -102,6 +102,7 @@ namespace Zilch.UI
                         case "col.files": ColFiles = B(); break;
                         case "col.kind": ColKind = B(); break;
                         case "col.note": ColNote = B(); break;
+                        case "col.verdict": ColVerdict = B(); break;
                         case "filter.show": Enum.TryParse(v, out Show); break;
                         case "filter.min": long.TryParse(v, out MinBytes); break;
                         default:
@@ -126,7 +127,7 @@ namespace Zilch.UI
                     "bar=" + b(BarVisible), "bar.size=" + BarHeight, "bar.position=" + BarPosition, "bar.legend=" + b(BarLegend),
                     "bar.legend.sizes=" + b(BarLegendSizes), "bar.percent=" + b(BarPercent), "bar.free=" + b(BarFree), "bar.hidden=" + b(BarHidden),
                     "color.chips=" + b(ColorChips), "color.sharebars=" + b(ColorShareBars), "color.risk=" + b(ColorRisk), "bold.folders=" + b(BoldFolders),
-                    "col.share=" + b(ColShare), "col.files=" + b(ColFiles), "col.kind=" + b(ColKind), "col.note=" + b(ColNote),
+                    "col.share=" + b(ColShare), "col.files=" + b(ColFiles), "col.kind=" + b(ColKind), "col.note=" + b(ColNote), "col.verdict=" + b(ColVerdict),
                     "filter.show=" + Show, "filter.min=" + MinBytes,
                 };
                 for (int i = 0; i < Theme.CatColors.Length; i++)
