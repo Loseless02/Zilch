@@ -68,6 +68,7 @@ namespace Zilch.UI
             Check(details, "Files (how many files inside)", () => Prefs.ColFiles, v => Prefs.ColFiles = v);
             Check(details, "Kind (category)", () => Prefs.ColKind, v => Prefs.ColKind = v);
             Check(details, "Note (locked / hidden / shared)", () => Prefs.ColNote, v => Prefs.ColNote = v);
+            Check(details, "Remove it? (yes / no / your call, and why)", () => Prefs.ColVerdict, v => Prefs.ColVerdict = v);
 
             var filters = Group("Filters (Space and Inspector lists)");
             Combo(filters, "Show", new[] { "Files and folders", "Only folders", "Only files" }, () => (int)Prefs.Show, i => Prefs.Show = (ShowKind)i);

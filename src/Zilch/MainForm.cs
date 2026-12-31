@@ -30,7 +30,8 @@ namespace Zilch
 
         public MainForm(bool wantSudo)
         {
-            Text = "Zilch" + (Elevation.IsAdmin ? "  (admin)" : "");
+            // the version is in the title so an old copy lying around is easy to spot
+            Text = "Zilch " + typeof(MainForm).Assembly.GetName().Version.ToString(3) + (Elevation.IsAdmin ? "  (admin)" : "");
             Theme.ScaleWithText(this);
             Size = new Size(1180, 760);
             MinimumSize = new Size(900, 560);
@@ -88,7 +89,9 @@ namespace Zilch
             space.Inspector = inspector;
             Tab("Space", space);
             Tab("Inspector", inspector);
-            Tab("Apps", new AppsTab());
+            var apps = new AppsTab();
+            Tab("Apps", apps);
+            Tab("Unused", new UnusedTab(space, apps));
             Tab("Startup", new StartupTab());
             Tab("Processes", new ProcessesTab(space));
             Tab("Windows Bloat", new BloatTab());

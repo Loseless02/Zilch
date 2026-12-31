@@ -41,6 +41,8 @@ internal static class Program
             ScannerTests(sandbox);
             CategoryTests(sandbox);
             SearchTests(sandbox);
+            VerdictTests(sandbox);
+            UnusedTests(sandbox);
             DeleterTests(sandbox);
             LeftoverTests(sandbox);
             ReadOnlyTests(args.Contains("--scan-c"));
@@ -222,6 +224,79 @@ internal static class Program
         Scanner.RescanFiles(tree);
         Check(Search.Run(new[] { tree }, "notes", false, default).Count == 0, "deleted file drops out of the search");
     }
+    // ------------------------------------------------------------------
+    static void VerdictTests(string sandbox)
+    {
+        Section("Remove it? The rules behind every verdict");
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), data = Environment.GetEnvironmentVariable("ProgramData"), home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        Verdict V(string p) => Explain.Decide(p, true, Categories.ForPath(p), Guard.Classify(p)).V;
+        Check(V(local + @"\NVIDIA\DXCache") == Verdict.Remove, "shader cache: remove");
+        Check(V(home + @"\code\site\node_modules") == Verdict.Remove, "node_modules: remove");
+        Check(V(data + @"\Package Cache") == Verdict.Keep, "Package Cache is not a cache: keep (repairs and uninstalls need it)");
+        Check(Categories.ForPath(local + @"\Packages\Some.App_1234\LocalCache") == Cat.AppData && V(local + @"\Packages\Some.App_1234\LocalCache") == Verdict.YourCall, "a Store app's LocalCache holds its data: your call");
+        Check(V(home + @"\code\site\.git") == Verdict.Keep && V(home + @"\code\site\.git\objects") == Verdict.Keep, ".git and everything in it: keep");
+        Check(V(home + @"\code\electron") != Verdict.Remove && V(local + @"\electron") == Verdict.Remove, "'electron' is a cache in AppData, but your own folder elsewhere");
+        Check(InstalledApps.SteamUninstallLink("440\" --x") == "steam://uninstall/440", "a Steam link only ever holds the game's number");
+        Check(V(home + @"\code\site\src\cache") == Verdict.YourCall, "a folder of yours that is only named 'cache': your call");
+        Check(V(local + @"\QxvNobodysToolkit") == Verdict.Remove, "AppData of a program that isn't installed: remove");
+        Check(Explain.Decide(local + @"\QxvNobodysToolkit", true, Cat.AppData, Risk.Normal, DateTime.Now.AddDays(-3).ToFileTime()).V == Verdict.YourCall, "...unless something wrote to it days ago: your call");
+        Check(V(Environment.GetFolderPath(Environment.SpecialFolder.System)) == Verdict.Keep, "System32: keep");
+        Check(V(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)) == Verdict.Keep, "the whole Documents folder: keep");
+
+        var keep = Path.Combine(sandbox, "keep"); Directory.CreateDirectory(Path.Combine(keep, "in", "side"));
+        Kept.Mark(new[] { Path.Combine(keep, "in") });
+        Check(Kept.Covers(Path.Combine(keep, "in", "side")) && !Kept.Covers(keep) && Kept.Inside(keep), "marking a folder important covers what's inside it, not the folder above");
+        Check(!Kept.Covers(Path.Combine(keep, "inner")), "a folder whose name starts the same isn't covered");
+        Check(V(Path.Combine(keep, "in", "side")) == Verdict.Keep, "important things are never suggested");
+        Check(File.ReadAllText(Path.Combine(History.Folder, "kept.txt")).Contains(@"keep\in"), "the mark is saved");
+        Kept.Unmark(new[] { Path.Combine(keep, "in") });
+        Check(!Kept.Covers(Path.Combine(keep, "in")), "and can be taken off again");
+
+        var git = Path.Combine(sandbox, "proj"); Directory.CreateDirectory(Path.Combine(git, ".git"));
+        File.WriteAllText(Path.Combine(git, ".git", "config"), "[core]");
+        Check(Explain.ForPath(git, true, Cat.Unknown, 1).Reasons.Any(r => !r.Key && r.Value.Contains("without an online copy")), "a Git project without a remote: warns that this is the only copy");
+        File.WriteAllText(Path.Combine(git, ".git", "config"), "[remote \"origin\"]");
+        Check(Explain.ForPath(git, true, Cat.Unknown, 1).Reasons.Any(r => r.Key && r.Value.Contains("cloned again")), "with a remote: says it can be cloned again");
+        var zip = Path.Combine(sandbox, "pack.zip"); File.WriteAllBytes(zip, new byte[10]); Directory.CreateDirectory(Path.Combine(sandbox, "pack"));
+        Check(Explain.ForPath(zip, false, Cat.Archive, 10).Reasons.Any(r => r.Key && r.Value.Contains("already unpacked")), "a zip with its unpacked folder next to it: says so");
+    }
+
+    // ------------------------------------------------------------------
+    static void UnusedTests(string sandbox)
+    {
+        Section("Unused: finds the old, leaves the used alone");
+        var root = Path.Combine(sandbox, "shelf");
+        var old = DateTime.Now.AddMonths(-14);
+        void Make(string rel, int kb, DateTime when)
+        {
+            var f = Path.Combine(root, rel); Directory.CreateDirectory(Path.GetDirectoryName(f));
+            File.WriteAllBytes(f, new byte[kb * 1024]); File.SetCreationTime(f, when); File.SetLastWriteTime(f, when);
+        }
+        Make(@"OldGame\game.exe", 10, old); Make(@"OldGame\big.pak", 900, old);
+        Make(@"UsedGame\game.exe", 10, old); Make(@"UsedGame\assets\big.pak", 900, old); Make(@"UsedGame\save.dat", 1, DateTime.Now);
+        Make(@"Project\package.json", 1, DateTime.Now); Make(@"Project\art\old.psd", 900, old);
+        Make(@"Copied\film.mkv", 900, old); File.SetCreationTime(Path.Combine(root, @"Copied\film.mkv"), DateTime.Now); // old file, copied here today
+        Make(@"Mixed\old.iso", 900, old); Make(@"Mixed\new.txt", 1, DateTime.Now);
+        Make("setup.exe", 5, DateTime.Now); // a loose installer must not make the whole shelf "one program"
+        Make(@"Tiny\t.bin", 5, old);
+        List<string> Names(int months, long min) => UnusedFinder.ForFolders(new Usage(), root).Suggest(DateTime.Now.AddMonths(-months), min).Select(i => i.Path.Substring(root.Length + 1)).OrderBy(x => x).ToList();
+        var got = Names(6, 500 * 1024);
+        Check(got.Contains("OldGame"), "a game folder untouched for 14 months is found");
+        Check(got.Contains(@"Mixed\old.iso") && !got.Contains("Mixed"), "an old big file between new ones is found alone");
+        Check(!got.Any(g => g.StartsWith("UsedGame")), "a game with a fresh save is left alone, old parts of it too");
+        Check(!got.Any(g => g.StartsWith("Project")), "old files inside a project you work on are left alone");
+        Check(!got.Any(g => g.StartsWith("Copied")), "an old file copied here today is not 'unused'");
+        Check(!got.Contains("Tiny"), "small things are left out");
+        Check(got.Count == 2, $"nothing else is listed ({string.Join(", ", got)})");
+        Check(Names(24, 500 * 1024).Count == 0, "with '2 years' nothing qualifies");
+        Kept.Mark(new[] { Path.Combine(root, "OldGame") });
+        var again = UnusedFinder.ForFolders(new Usage(), root).Suggest(DateTime.Now.AddMonths(-6), 500 * 1024).First(i => i.Name == "OldGame");
+        Check(again.IsKept && again.Verdict == Verdict.Keep, "marked important: not suggested anymore");
+        Kept.Unmark(new[] { Path.Combine(root, "OldGame") });
+        var u = Usage.Reload();
+        Check(u.Last(Process.GetCurrentProcess().MainModule.FileName, false, out var how).HasValue && how == "running now", "run history knows this program is running");
+    }
+
     // ------------------------------------------------------------------
     static void DeleterTests(string sandbox)
     {
@@ -510,6 +585,9 @@ internal static class Program
         var done = new System.Threading.ManualResetEventSlim();
         var t = new System.Threading.Thread(() =>
         {
+            // like Application.Run does: without it the tabs' background loads come back on the wrong thread
+            WindowsFormsSynchronizationContext.AutoInstall = false;
+            System.Threading.SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             try { ScalingChecks(); } finally { done.Set(); }
             // the tabs keep loading in the background; keep their UI thread alive until the test run ends
             Application.Run();

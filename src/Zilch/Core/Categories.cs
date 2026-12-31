@@ -101,6 +101,8 @@ namespace Zilch.Core
             }
             if (fullPath.Length == WinDir.Length && fullPath.Equals(WinDir, StringComparison.OrdinalIgnoreCase)) return Cat.Windows;
 
+            // not caches despite the name: a Store app's own data, and the installers Windows needs to repair and uninstall programs
+            if (parent == Cat.AppData && (name.Equals("LocalCache", StringComparison.OrdinalIgnoreCase) || name.Equals("Package Cache", StringComparison.OrdinalIgnoreCase))) return parent;
             if (name.IndexOf("cache", StringComparison.OrdinalIgnoreCase) >= 0 || CacheDirs.Contains(name)) return Cat.Cache;
             if (GameDirs.Contains(name)) return Cat.Games;
             if (DevDirs.Contains(name)) return Cat.Dev;

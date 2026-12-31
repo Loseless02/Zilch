@@ -86,6 +86,7 @@ namespace Zilch.UI
             _remove.Click += (s, e) => RemoveApps();
             _track.Click += (s, e) => Track();
             AppState.Changed += () => { if (IsHandleCreated) BeginInvoke((Action)Fill); };
+            Kept.Changed += () => { if (IsHandleCreated) BeginInvoke((Action)Fill); };
             RefreshState();
         }
 
@@ -128,7 +129,7 @@ namespace Zilch.UI
                             (a.Category == AppxCategory.Optional && AppState.IsAdvancedOrMore) ||
                             (a.Category == AppxCategory.System && AppState.IsSudo);
                 if (!show) { hidden++; continue; }
-                var it = new ListViewItem(a.Friendly) { Tag = a, Checked = a.Category == AppxCategory.Bloat, UseItemStyleForSubItems = false };
+                var it = new ListViewItem(a.Friendly) { Tag = a, Checked = a.Category == AppxCategory.Bloat && !Kept.Covers(Explain.KeyOf(a)), UseItemStyleForSubItems = false };
                 var (what, verdict, why) = Explain.Summarize(a);
                 var vcell = it.SubItems.Add(Explanation.VerdictLabel(verdict));
                 vcell.ForeColor = TrackDialog.ColorOf(verdict);

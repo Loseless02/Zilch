@@ -118,6 +118,22 @@ namespace Zilch.UI
         {
             var a = Sel();
             if (a == null) { Dialogs.Info(this, "Pick a program first."); return; }
+            Uninstall(a, force);
+        }
+
+        /// <summary>Uninstall one program and hunt its leftovers. Also used by the Unused tab.</summary>
+        public void Uninstall(InstalledApp a, bool force)
+        {
+            if (_apps.Count == 0) _apps = InstalledApps.Load(); // this tab wasn't opened yet; the leftover search must know the other programs
+            const string steam = "Steam App ";
+            if (!force && a.KeyName.StartsWith(steam, StringComparison.OrdinalIgnoreCase))
+            {
+                // its "uninstaller" is Steam itself, which keeps running: waiting for it would lock Zilch
+                if (MessageBox.Show(this, $"Uninstall {a.Name}?\n\nSteam opens and asks you to confirm.", "Steam", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+                try { System.Diagnostics.Process.Start(InstalledApps.SteamUninstallLink(a.KeyName.Substring(steam.Length))); History.Add("Opened Steam", "to uninstall " + a.Name); }
+                catch (Exception ex) { MessageBox.Show(this, "Steam didn't open: " + ex.Message, "Zilch", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                return;
+            }
             if (a.RegistryKey.StartsWith("HKLM") && !Elevation.IsAdmin &&
                 MessageBox.Show(this, "This program is installed for all users. Its uninstaller will ask for admin rights, " +
                     "and some leftovers (Program Files, ProgramData, services) can only be removed as admin.\n\nContinue anyway?",
@@ -150,6 +166,7 @@ namespace Zilch.UI
             }
             else History.Add("Force remove", a.Name + " (uninstaller skipped)");
 
+            Explain.ForgetApps();
             HuntAndRemove(a, folder, $"{a.Name}: leftovers");
             LoadApps();
         }
