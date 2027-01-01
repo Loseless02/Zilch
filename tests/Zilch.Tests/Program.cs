@@ -588,7 +588,7 @@ internal static class Program
             // like Application.Run does: without it the tabs' background loads come back on the wrong thread
             WindowsFormsSynchronizationContext.AutoInstall = false;
             System.Threading.SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-            try { ScalingChecks(); } finally { done.Set(); }
+            try { ScalingChecks(); SpaceSearchChecks(); } finally { done.Set(); }
             // the tabs keep loading in the background; keep their UI thread alive until the test run ends
             Application.Run();
         }) { IsBackground = true };
@@ -627,6 +627,50 @@ internal static class Program
             var bad = Clipped(busy).ToList();
             Check(bad.Count == 0, "the busy window fits its text" + (bad.Count > 0 ? ": " + string.Join(", ", bad) : ""));
         }
+    }
+
+    /// <summary>The search box in the Space tab, driven like a user would: scan a folder, type, clear.</summary>
+    static void SpaceSearchChecks()
+    {
+        Section("Space tab: search box");
+        var root = Path.Combine(Path.GetTempPath(), "ZilchTestSpaceSearch" + Process.GetCurrentProcess().Id);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, @"Games\Needle World\saves"));
+            File.WriteAllBytes(Path.Combine(root, @"Games\Needle World\saves\my needle.sav"), new byte[300]);
+            File.WriteAllBytes(Path.Combine(root, @"Games\other.dat"), new byte[900]);
+            File.WriteAllBytes(Path.Combine(root, "NEEDLE.txt"), new byte[10]);
+            var hid = Path.Combine(root, "needle-hidden.txt");
+            File.WriteAllBytes(hid, new byte[10]);
+            File.SetAttributes(hid, FileAttributes.Hidden);
+
+            var space = new Zilch.UI.SpaceTab();
+            var form = new Form { Width = 1180, Height = 760 };
+            form.Controls.Add(space);
+            form.Show();
+            bool Wait(Func<bool> ok) { var sw = Stopwatch.StartNew(); while (!ok()) { if (sw.ElapsedMilliseconds > 30000) return false; Application.DoEvents(); System.Threading.Thread.Sleep(10); } return true; }
+            var list = All(space).OfType<Zilch.UI.FastListView>().First();
+            var box = All(space).OfType<TextBox>().First();
+            string[] Names() => list.Items.Cast<ListViewItem>().Select(i => i.Tag as Zilch.UI.SpaceItem).Where(i => i != null).Select(i => i.Path.Substring(root.Length + 1)).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+            bool Shows(params string[] want) => Wait(() => Names().SequenceEqual(want.OrderBy(n => n, StringComparer.Ordinal)));
+
+            space.OpenPath(root);
+            Check(Shows("Games", "NEEDLE.txt"), "the scanned folder is listed: " + string.Join(", ", Names()));
+            box.Text = "needle";
+            Check(Shows("NEEDLE.txt", @"Games\Needle World", @"Games\Needle World\saves\my needle.sav"), "typing lists every match, however deep, without hidden ones: " + string.Join(", ", Names()));
+            box.Text = "neddle";
+            Check(Shows(), "a typo finds nothing by itself");
+            All(space).OfType<CheckBox>().First().Checked = true;
+            Check(Shows("NEEDLE.txt", @"Games\Needle World", @"Games\Needle World\saves\my needle.sav"), "Show relatives finds it anyway");
+            box.Text = "";
+            Check(Shows("Games", "NEEDLE.txt"), "emptying the box goes back to the folder");
+            box.Text = "needle";
+            Wait(() => Names().Length == 3);
+            space.OpenPath(Path.Combine(root, "Games"));
+            Check(box.Text == "" && Shows(@"Games\Needle World", @"Games\other.dat"), "opening a folder leaves the search");
+            form.Hide();
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
     }
 
     static IEnumerable<Control> All(Control c) => c.Controls.Cast<Control>().SelectMany(x => new[] { x }.Concat(All(x)));
