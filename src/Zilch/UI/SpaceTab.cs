@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -31,6 +32,9 @@ namespace Zilch.UI
         readonly RadioButton _viewFiles = new RadioButton { Text = "Biggest files", AutoSize = true };
         readonly Label _path = new Label { AutoEllipsis = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = Theme.Bold };
         readonly Label _summary = new Label { AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.Muted, AutoEllipsis = true };
+        readonly TextBox _search = new TextBox { Dock = DockStyle.Fill, Font = new Font(Theme.Text.FontFamily, Theme.Text.Size * 1.3f), Margin = new Padding(0, 2, 8, 2) };
+        readonly CheckBox _relatives = new CheckBox { Text = "Show relatives (similar names, typos)", AutoSize = true, Margin = new Padding(0, 7, 8, 0) };
+        readonly Button _clear = new Button { Text = "Clear", Width = 70, Height = 28, Margin = new Padding(0, 2, 0, 0), Enabled = false };
         readonly CategoryBar _bar = new CategoryBar();
         readonly FastListView _list = new FastListView { Dock = DockStyle.Fill, OwnerDraw = true };
         readonly Button _delete = new Button { Text = "Delete selected", Width = 130 };
@@ -39,12 +43,13 @@ namespace Zilch.UI
         readonly Button _explore = new Button { Text = "Show in Explorer", Width = 130 };
         readonly Button _track = new Button { Text = "Track (what is this?)", Width = 150 };
         readonly System.Windows.Forms.Timer _progress = new System.Windows.Forms.Timer { Interval = 150 };
+        readonly System.Windows.Forms.Timer _debounce = new System.Windows.Forms.Timer { Interval = 200 };
         readonly System.Windows.Forms.Timer _live = new System.Windows.Forms.Timer { Interval = 1000 };
 
         DirNode _root, _current;
         Scanner _scanner;
         List<FileEntry> _topFiles = new List<FileEntry>();
-        CancellationTokenSource _cts;
+        CancellationTokenSource _cts, _searchCts;
         DriveInfo _drive;
         long[] _catTotals;
         DateTime _scannedAt;
@@ -72,6 +77,12 @@ namespace Zilch.UI
             nav.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             nav.Controls.Add(_up, 0, 0); nav.Controls.Add(_path, 1, 0);
             nav.Controls.Add(_viewFolders, 2, 0); nav.Controls.Add(_viewFiles, 3, 0);
+
+            var find = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, Padding = new Padding(0, 4, 0, 2) };
+            find.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            find.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            find.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            find.Controls.Add(_search, 0, 0); find.Controls.Add(_relatives, 1, 0); find.Controls.Add(_clear, 2, 0);
 
             var sum = new Panel { Dock = DockStyle.Top, Height = 24 };
             sum.Controls.Add(_summary);
@@ -114,6 +125,7 @@ namespace Zilch.UI
             Controls.Add(bottom);
             Controls.Add(sum);
             Controls.Add(nav);
+            Controls.Add(find);
             Controls.Add(_bar);
             Controls.Add(top);
 
@@ -134,6 +146,28 @@ namespace Zilch.UI
             _refresh.Click += (s, e) => Refresh_();
             _up.Click += (s, e) => GoUp();
             _viewFolders.CheckedChanged += (s, e) => Fill();
+            // clicking a view leaves the search (MouseClick: a radio button also "clicks" when it merely gets the focus)
+            _viewFolders.MouseClick += (s, e) => LeaveSearch();
+            _viewFiles.MouseClick += (s, e) => LeaveSearch();
+            _search.HandleCreated += (s, e) => Cue();
+            _search.TextChanged += (s, e) => { _clear.Enabled = _search.TextLength > 0; _debounce.Stop(); _debounce.Start(); };
+            _search.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Escape) LeaveSearch();
+                else if (e.KeyCode == Keys.Enter && _root == null) _scan.PerformClick(); // nothing scanned yet: scan, then search
+                else if (e.KeyCode == Keys.Enter) { _debounce.Stop(); Fill(); }
+                else if (e.KeyCode == Keys.Down && _list.Items.Count > 0) { _list.Focus(); _list.Items[0].Selected = _list.Items[0].Focused = true; }
+                else return;
+                e.Handled = e.SuppressKeyPress = true;
+            };
+            _relatives.CheckedChanged += (s, e) => { if (Searching) Fill(); };
+            _clear.Click += (s, e) => { LeaveSearch(); _search.Focus(); };
+            _debounce.Tick += (s, e) =>
+            {
+                _debounce.Stop();
+                if (_root != null) Fill();
+                else if (Searching && !_stop.Enabled) _summary.Text = "Nothing is scanned yet. Press Enter (or Scan) to scan the drive, then the matches show up here.";
+            };
             _delete.Click += (s, e) => DeleteSelected();
             _empty.Click += (s, e) => FreeUpSelected();
             _selectAll.Click += (s, e) => { _list.Focus(); _list.SelectAll(); };
@@ -324,7 +358,7 @@ namespace Zilch.UI
         {
             LoadDrivesKeepSelection();
             if (_root == null) { UpdateBar(); return; }
-            var node = _viewFolders.Checked ? _current : _root;
+            var node = _viewFolders.Checked && !Searching ? _current : _root; // a search covers the whole scan
             if (node == _root && _drive != null &&
                 MessageBox.Show(this, "Refresh rescans the whole drive. Continue?\n\n(Tip: open a folder first to refresh just that folder.)",
                     "Zilch", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
@@ -368,10 +402,12 @@ namespace Zilch.UI
             {
                 if (!Directory.Exists(folder)) return;
                 if (!_scan.Enabled) return; // a scan is running
+                ClearSearch();
                 _afterScanSelect = path;
                 StartScan(folder, null);
                 return;
             }
+            ClearSearch();
             _viewFolders.Checked = true;
             _current = node;
             Fill();
@@ -383,9 +419,101 @@ namespace Zilch.UI
 
         bool ShowHidden => AppState.IsAdvancedOrMore;
 
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, string l);
+        void Cue() { try { SendMessage(_search.Handle, 0x1501 /* EM_SETCUEBANNER */, (IntPtr)1, "Search every file and folder in this scan…"); } catch { } }
+
+        /// <summary>Text in the search box: the list shows matches from the whole scan, not the open folder.</summary>
+        bool Searching => _search.Text.Trim().Length > 0;
+
+        const int MaxHits = 5000; // rows; more than this freezes the list and nobody scrolls that far
+
+        /// <summary>Empty the search box without redrawing the list.</summary>
+        void ClearSearch()
+        {
+            _searchCts?.Cancel();
+            _search.Text = "";
+            _debounce.Stop();
+        }
+
+        /// <summary>Back to the folder (or biggest files) you were looking at.</summary>
+        void LeaveSearch()
+        {
+            if (_search.TextLength == 0) return;
+            ClearSearch();
+            Fill();
+            if (_root != null && !_stop.Enabled) ShowTotals("search closed");
+        }
+
+        /// <summary>Find the typed text in every file and folder name of the scan, in the background.</summary>
+        void RunSearch()
+        {
+            if (_stop.Enabled) return; // scanning: the search runs when the scan is done
+            var q = _search.Text.Trim();
+            bool rel = _relatives.Checked, showHidden = ShowHidden;
+            var nodes = Flat();
+            var root = _root;
+            var cts = _searchCts = new CancellationTokenSource();
+            _path.Text = $"Search \"{q}\" in {root.FullPath}";
+            _up.Enabled = false;
+            _summary.Text = "Searching…";
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            int hidden = 0, filtered = 0, total = 0;
+            Task.Run(() =>
+            {
+                // filter first, cut the list after: hidden matches must not use up the rows
+                var show = new List<SearchHit>();
+                foreach (var h in Search.Run(nodes, q, rel, cts.Token, int.MaxValue))
+                {
+                    if (h.IsDir && h.Node == root) continue;
+                    if (h.Hidden && !showHidden) { hidden++; continue; }
+                    if (!Prefs.Pass(h.IsDir, h.Size)) { filtered++; continue; }
+                    total++;
+                    if (show.Count < MaxHits) show.Add(h);
+                }
+                return show;
+            }).ContinueWith(t =>
+            {
+                try { if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)(() => ShowHits(t))); } catch (Exception ex) { Crash.Log(ex, "Search"); }
+            });
+
+            void ShowHits(Task<List<SearchHit>> t)
+            {
+                if (cts.IsCancellationRequested || IsDisposed) return;
+                if (t.IsFaulted) { Crash.Log(t.Exception, "Search"); _list.Items.Clear(); _summary.Text = "Search failed: " + t.Exception.GetBaseException().Message; return; }
+                var keep = new HashSet<string>(Selected().Select(r => r.Path), StringComparer.OrdinalIgnoreCase);
+                var rows = new List<ListViewItem>(t.Result.Count);
+                foreach (var h in t.Result)
+                {
+                    var r = new SpaceItem
+                    {
+                        Path = h.Path, Size = h.Size, IsDir = h.IsDir, Node = h.IsDir ? h.Node : null,
+                        Attr = h.Hidden ? Native.FILE_ATTRIBUTE_HIDDEN : 0u,
+                        Cat = h.IsDir ? h.Node.Cat : Categories.ForFile(h.Name, h.Node.Cat),
+                        Marks = Search.Marks(h.Name, q, rel),
+                    };
+                    r.Risk = Guard.Classify(r.Path);
+                    var it = MakeRow(r, true, Math.Max(1, root.Size), h.Hidden);
+                    if (keep.Contains(r.Path)) it.Selected = true;
+                    rows.Add(it);
+                }
+                _list.BeginUpdate();
+                _list.Items.Clear();
+                _list.ListViewItemSorter = null;
+                _list.Items.AddRange(rows.ToArray());
+                _list.EndUpdate();
+                _summary.Text = (total == 0 ? "Nothing found." : $"{total:N0} match(es) in {sw.Elapsed.TotalSeconds:0.0}s.") +
+                                (total > rows.Count ? $" Showing the closest {rows.Count:N0}; type more to narrow it down." : "") +
+                                (hidden > 0 ? $"  {hidden:N0} hidden: Advanced shows them." : "") +
+                                (filtered > 0 ? $"  {filtered:N0} left out by your filter ({Prefs.FilterText()})." : "") +
+                                (total == 0 && !rel ? "  Try \"Show relatives\" for similar names." : "");
+            }
+        }
+
         void Fill()
         {
             if (_root == null) return;
+            _searchCts?.Cancel();
+            if (Searching) { RunSearch(); return; }
             var keep = new HashSet<string>(Selected().Select(r => r.Path), StringComparer.OrdinalIgnoreCase);
             _list.BeginUpdate();
             _list.Items.Clear();
@@ -557,21 +685,21 @@ namespace Zilch.UI
         {
             var r = Selected().FirstOrDefault();
             if (r == null) return;
-            if (r.IsDir && r.Node != null && _viewFolders.Checked) { _current = r.Node; Fill(); }
+            if (r.IsDir && r.Node != null && _viewFolders.Checked && !Searching) { _current = r.Node; Fill(); }
             else if (r.IsDir) OpenPath(r.Path);
             else Dialogs.ShowInExplorer(r.Path);
         }
 
-        void GoUp() { if (_current?.Parent != null && _viewFolders.Checked) { _current = _current.Parent; Fill(); } }
+        void GoUp() { if (Searching) LeaveSearch(); else if (_current?.Parent != null && _viewFolders.Checked) { _current = _current.Parent; Fill(); } }
 
-        void Explore() { var r = Selected().FirstOrDefault(); if (r != null) Dialogs.ShowInExplorer(r.Path); else if (_current != null) Dialogs.ShowInExplorer(_current.FullPath); }
+        void Explore() { var r = Selected().FirstOrDefault(); if (r != null) Dialogs.ShowInExplorer(r.Path); else if (_current != null && !Searching) Dialogs.ShowInExplorer(_current.FullPath); }
 
         void DeleteSelected() => DeleteItems(Selected().ToList(), false);
 
         void FreeUpSelected()
         {
             var rows = Selected().Where(r => r.IsDir).ToList();
-            if (rows.Count == 0 && _current != null && _viewFolders.Checked && !Selected().Any())
+            if (rows.Count == 0 && _current != null && _viewFolders.Checked && !Searching && !Selected().Any())
                 rows.Add(new SpaceItem { Path = _current.FullPath, Size = _current.Size, IsDir = true, Node = _current, Attr = _current.Attributes, Cat = _current.Cat, Risk = Guard.Classify(_current.FullPath) });
             if (rows.Count == 0) { Dialogs.Info(this, "Select one or more folders first. Their contents get deleted, the folders themselves stay."); return; }
             DeleteItems(rows, true);
@@ -712,7 +840,7 @@ namespace Zilch.UI
         void TrackSelected()
         {
             var r = Selected().FirstOrDefault();
-            if (r == null && _current != null && _viewFolders.Checked)
+            if (r == null && _current != null && _viewFolders.Checked && !Searching)
                 r = new SpaceItem { Path = _current.FullPath, IsDir = true, Size = _current.Size, Node = _current, Cat = _current.Cat };
             if (r == null) { Dialogs.Info(this, "Select a file or folder first."); return; }
             TrackItem(this, r);
